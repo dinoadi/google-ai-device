@@ -2,6 +2,16 @@ name: emulator-check
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode: check, list, or checkout"
+        required: false
+        default: "check"
+        type: choice
+        options:
+          - check
+          - list
+          - checkout
 
 jobs:
   check:
@@ -26,4 +36,4 @@ jobs:
             adb root
             adb devices
             git clone https://github.com/hoangsvit/google-ai.git toolkit
-            sh toolkit/run-linux.sh --check
+            if [ "${{ inputs.mode }}" = "list" ]; then sh toolkit/run-linux.sh --list; elif [ "${{ inputs.mode }}" = "checkout" ]; then echo "Checkout requires an interactive session and is not executed in CI."; sh toolkit/run-linux.sh --list; else sh toolkit/run-linux.sh --check; fi
