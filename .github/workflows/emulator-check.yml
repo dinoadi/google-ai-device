@@ -37,7 +37,7 @@ jobs:
           mkdir -p gapps gapps-extract
           unzip -q open_gapps.zip 'Core/*' -d gapps-extract
           lzip -d gapps-extract/Core/vending-*.tar.lz
-          tar xf gapps-extract/Core/vending-*.tar -C gapps-extract
+          for f in gapps-extract/Core/vending-*.tar; do tar xf "$f" -C gapps-extract; done
           cp "$(find gapps-extract -name Phonesky.apk | head -n 1)" gapps/Phonesky.apk
           curl -L --retry 3 -o gapps/com.android.vending.xml "https://raw.githubusercontent.com/FriendlyNeighborhoodShane/MinMicroG/master/res/system/etc/permissions/com.android.vending.xml"
           ls -l gapps/
