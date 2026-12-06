@@ -159,6 +159,7 @@ if not login_done and not account_added():
         time.sleep(1)
         tap_next()
         time.sleep(8)
+    unknown_rounds = 0
     for _ in range(30):
         if account_added():
             login_done = True
@@ -189,8 +190,12 @@ if not login_done and not account_added():
         if ultra0.tap_text("取消", "Skip", "跳过"):
             time.sleep(2)
             continue
-        log_screen("post-login-unknown-screen")
-        break
+        unknown_rounds += 1
+        if unknown_rounds >= 10:
+            log_screen("post-login-unknown-screen")
+            break
+        time.sleep(5)
+        continue
     else:
         login_done = account_added()
 
