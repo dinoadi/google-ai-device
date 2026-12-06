@@ -12,7 +12,7 @@ kill each other. Nothing here touches checkout: this only logs an account
 in so --list can read offers; checkout still needs the user's explicit
 confirmation and is never executed in CI.
 """
-import os, sys, time, re
+import os, sys, time, re, json, urllib.request
 sys.path.insert(0, "toolkit")
 import ultra0
 ultra0.ADB = ultra0.find_adb()
@@ -38,6 +38,27 @@ def screen_text():
 def log_screen(tag):
     print(f"SCREEN [{tag}]: {redact(screen_text()[:800])}", flush=True)
 
+def notify_telegram(text):
+    """Send text to Sir on Telegram the moment it happens.
+
+    Used for the Google Prompt number: it must reach Sir in seconds,
+    not after the run ends. Best-effort, never breaks the login flow.
+    Credentials come from the workflow env (GitHub Secrets); the token
+    is never printed or stored here.
+    """
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "")
+    if not token or not chat:
+        return
+    try:
+        data = json.dumps({"chat_id": chat, "text": text}).encode()
+        req = urllib.request.Request(
+            "https://api.telegram.org/bot" + token + "/sendMessage",
+            data=data, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        print(f"telegram notify failed: {e}", flush=True)
+
 def wait_for(cond, timeout=30, interval=2):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -59,7 +80,7 @@ def on_password_page():
 def on_2step_page():
     t = screen_text()
     return ("2-Step" in t or "Enter verification code" in t
-            or "二步验证" in t or "输入验证码" in t)
+            or "\u4e24\u6b65\u9a8c\u8bc1" in t or "\u8f93\u5165\u9a8c\u8bc1\u7801" in t)
 
 def on_phone_prompt_page():
     """Google Prompt 2FA: 'Verify it's you' + notification sent to a phone.
@@ -75,12 +96,12 @@ def on_captcha_page():
     return any(k in t for k in (
         "prove you are not a robot", "Verify it's you", "Verify your identity",
         "Confirm it's you", "enter your phone number",
-        "证明您不是自动程序",
-        "验证身份", "请输入电话号码",
-        "无法验证", "确认是您本人"))
+        "\u8bc1\u660e\u60a8\u4e0d\u662f\u81ea\u52a8\u7a0b\u5e8f",
+        "\u9a8c\u8bc1\u8eab\u4efd", "\u8bf7\u8f93\u5165\u7535\u8bdd\u53f7\u7801",
+        "\u65e0\u6cd5\u9a8c\u8bc1", "\u786e\u8ba4\u662f\u60a8\u672c\u4eba"))
 
 def tap_next():
-    return ultra0.tap_text("下一步", "Next")
+    return ultra0.tap_text("\u4e0b\u4e00\u6b65", "Next")
 
 def clear_and_type(text):
     pos = ultra0.find_edit()
@@ -170,6 +191,9 @@ if not login_done and not account_added():
             print(f"PHONE_APPROVAL_WAIT: Google meminta persetujuan di ponsel "
                   f"(ketuk Yes lalu angka {num}). Menunggu hingga 5 menit...",
                   flush=True)
+            notify_telegram(
+                "Verifikasi Google Prompt: buka Gmail di HP, ketuk Yes, "
+                f"lalu ketuk angka {num}.")
             if wait_for(account_added, timeout=300, interval=5):
                 login_done = True
                 break
@@ -181,13 +205,13 @@ if not login_done and not account_added():
         if on_2step_page():
             log_screen("two-step-verification-unresolved")
             break
-        if ultra0.tap_text("以后再说", "Not now"):
+        if ultra0.tap_text("\u4ee5\u540e\u518d\u8bf4", "Not now"):
             time.sleep(3)
             continue
-        if ultra0.tap_text("我同意", "I agree"):
+        if ultra0.tap_text("\u6211\u540c\u610f", "I agree"):
             time.sleep(5)
             continue
-        if ultra0.tap_text("取消", "Skip", "跳过"):
+        if ultra0.tap_text("\u53d6\u6d88", "Skip", "\u8df3\u8fc7"):
             time.sleep(2)
             continue
         unknown_rounds += 1
@@ -200,8 +224,10 @@ if not login_done and not account_added():
         login_done = account_added()
 
 if account_added():
+    notify_telegram("Login Google di emulator BERHASIL. Lanjut cek penawaran.")
     print("LOGIN_OK")
     sys.exit(0)
 log_screen("final")
+notify_telegram("Login Google di emulator GAGAL. Cek log run untuk penyebabnya.")
 print("LOGIN_FAILED")
 sys.exit(1)
