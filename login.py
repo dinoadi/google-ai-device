@@ -7,6 +7,12 @@ password page actually appears, the password step is retried the same
 way, and every phase logs the visible screen text (credentials redacted)
 so a blocking screen is identifiable from the CI log.
 
+The whole flow is wrapped in attempt_login() and retried up to 3 times
+from the top: the sign-in WebView is flaky at every transition (it has
+bounced back to the "Add an account" chooser, to the home screen, and
+to blank screens on different runs), so a bounce anywhere restarts the
+flow instead of failing the run.
+
 No concurrent UI dumping: all captures are sequential, so dumps cannot
 kill each other. Nothing here touches checkout: this only logs an account
 in so --list can read offers; checkout still needs the user's explicit
@@ -147,6 +153,24 @@ def on_2step_page():
     return ("2-Step" in t or "Enter verification code" in t
             or "\u4e24\u6b65\u9a8c\u8bc1" in t or "\u8f93\u5165\u9a8c\u8bc1\u7801" in t)
 
+def extract_prompt_number(text):
+    """The challenge number on the Google Prompt screen.
+
+    The screen also mentions "iPhone 11", so the first 2-digit number is
+    not necessarily the challenge number. The real number appears either
+    as its own UI node ("... | 74 | Open the Gmail app ...") or in the
+    phrase "then tap 74 on your phone". Prefer those; fall back to the
+    first 2-digit number.
+    """
+    for seg in text.split(" | "):
+        if re.fullmatch(r"\d{2}", seg.strip()):
+            return seg.strip()
+    m = re.search(r"tap (\d{2}) on your phone", text)
+    if m:
+        return m.group(1)
+    m = re.search(r"\b(\d{2})\b", text)
+    return m.group(1) if m else "?"
+
 def on_phone_prompt_page():
     """Google Prompt 2FA: 'Verify it's you' + notification sent to a phone.
     Waitable: the account owner taps Yes + the shown number on their phone.
@@ -191,133 +215,145 @@ def clear_and_type(text):
 before = len(ultra0.accounts_on_device())
 account_added = lambda: len(ultra0.accounts_on_device()) > before
 
-ultra0.sh("shell", "am start -a android.settings.ADD_ACCOUNT_SETTINGS")
-time.sleep(3)
-ultra0.tap_text("Google", exact=True) or ultra0.tap_text("Google")
-time.sleep(5)
-log_screen("after-open-google-signin")
-
-# The Add Account flow sometimes lands on the Play Store sign-in landing
-# instead of the Google sign-in WebView. Tap its "Sign in" button once
-# here so the email phase starts on the real email page.
-if on_playstore_signin_page():
-    ultra0.tap_text("Sign in", exact=True) or ultra0.tap_text("Sign in")
+def attempt_login():
+    """One full pass through Add account > Google > email > password >
+    2FA/consent. Returns True once the account is on the device."""
+    ultra0.sh("shell", "am start -a android.settings.ADD_ACCOUNT_SETTINGS")
+    time.sleep(3)
+    ultra0.tap_text("Google", exact=True) or ultra0.tap_text("Google")
     time.sleep(5)
-    log_screen("after-playstore-signin-tap")
+    log_screen("after-open-google-signin")
 
-# ---- email phase: retry Next until the password page appears ----
-email_done = False
-for attempt in range(3):
-    if account_added():
-        email_done = True
-        break
-    if on_password_page():
-        email_done = True
-        break
+    # The Add Account flow sometimes lands on the Play Store sign-in landing
+    # instead of the Google sign-in WebView. Tap its "Sign in" button once
+    # here so the email phase starts on the real email page.
     if on_playstore_signin_page():
         ultra0.tap_text("Sign in", exact=True) or ultra0.tap_text("Sign in")
         time.sleep(5)
-        if wait_for(lambda: on_email_page() or on_password_page()
-                    or account_added(), timeout=20):
-            continue
-        log_screen(f"email-attempt-{attempt + 1}-playstore-signin-stuck")
-        continue
-    clear_and_type(EMAIL)
-    tap_next()
-    time.sleep(3)
-    if wait_for(lambda: on_password_page() or account_added(), timeout=20):
-        email_done = True
-        break
-    # Next may have been swallowed (WebView tap / slow load): focus the
-    # field and press Enter as a fallback, then try Next once more.
-    pos = ultra0.find_edit()
-    if pos:
-        ultra0.tap(*pos)
-        time.sleep(1)
-        ultra0.sh("shell", "input keyevent 66")  # Enter
-        time.sleep(3)
-        if wait_for(lambda: on_password_page() or account_added(), timeout=15):
+        log_screen("after-playstore-signin-tap")
+
+    # ---- email phase: retry Next until the password page appears ----
+    email_done = False
+    for attempt in range(3):
+        if account_added():
             email_done = True
             break
-    log_screen(f"email-attempt-{attempt + 1}-stuck")
-if not email_done:
-    log_screen("email-phase-failed")
-    print("LOGIN_FAILED")
-    sys.exit(1)
-
-# ---- password phase: retry until the account is added or 2FA appears ----
-login_done = False
-for attempt in range(3):
-    if account_added():
-        login_done = True
-        break
-    if not on_password_page():
-        log_screen(f"password-attempt-{attempt + 1}-not-on-password-page")
-        break
-    clear_and_type(PASSWORD)
-    tap_next()
-    time.sleep(3)
-    if wait_for(lambda: account_added() or on_2step_page()
-                or on_captcha_page() or not on_password_page(),
-                timeout=25):
-        if account_added():
-            login_done = True
-        break
-    log_screen(f"password-attempt-{attempt + 1}-stuck")
-if not login_done and not account_added():
-    if on_2step_page() and TOTP_SECRET and ultra0.find_edit():
-        code = ultra0.totp(TOTP_SECRET)
-        ultra0.tap(*ultra0.find_edit())
-        ultra0.type_text(code)
-        time.sleep(1)
+        if on_password_page():
+            email_done = True
+            break
+        if on_playstore_signin_page():
+            ultra0.tap_text("Sign in", exact=True) or ultra0.tap_text("Sign in")
+            time.sleep(5)
+            if wait_for(lambda: on_email_page() or on_password_page()
+                        or account_added(), timeout=20):
+                continue
+            log_screen(f"email-attempt-{attempt + 1}-playstore-signin-stuck")
+            continue
+        clear_and_type(EMAIL)
         tap_next()
-        time.sleep(8)
-    # advance through post-login consent screens
-    unknown_rounds = 0
-    for _ in range(30):
+        time.sleep(3)
+        if wait_for(lambda: on_password_page() or account_added(), timeout=20):
+            email_done = True
+            break
+        # Next may have been swallowed (WebView tap / slow load): focus the
+        # field and press Enter as a fallback, then try Next once more.
+        pos = ultra0.find_edit()
+        if pos:
+            ultra0.tap(*pos)
+            time.sleep(1)
+            ultra0.sh("shell", "input keyevent 66")  # Enter
+            time.sleep(3)
+            if wait_for(lambda: on_password_page() or account_added(), timeout=15):
+                email_done = True
+                break
+        log_screen(f"email-attempt-{attempt + 1}-stuck")
+    if not email_done:
+        log_screen("email-phase-failed")
+        return False
+
+    # ---- password phase: retry until the account is added or 2FA appears ----
+    login_done = False
+    for attempt in range(3):
         if account_added():
             login_done = True
             break
-        if on_phone_prompt_page():
-            m = re.search(r"\b(\d{2})\b", screen_text())
-            num = m.group(1) if m else "?"
-            print(f"PHONE_APPROVAL_WAIT: Google meminta persetujuan di ponsel "
-                  f"(ketuk Yes lalu angka {num}). Menunggu hingga 5 menit...",
-                  flush=True)
-            notify_telegram(
-                "Verifikasi Google Prompt: buka Gmail di HP, ketuk Yes, "
-                f"lalu ketuk angka {num}.")
-            if wait_phone_approval(timeout=300):
+        if not on_password_page():
+            log_screen(f"password-attempt-{attempt + 1}-not-on-password-page")
+            break
+        clear_and_type(PASSWORD)
+        tap_next()
+        time.sleep(3)
+        if wait_for(lambda: account_added() or on_2step_page()
+                    or on_captcha_page() or not on_password_page(),
+                    timeout=25):
+            if account_added():
+                login_done = True
+            break
+        log_screen(f"password-attempt-{attempt + 1}-stuck")
+    if not login_done and not account_added():
+        if on_2step_page() and TOTP_SECRET and ultra0.find_edit():
+            code = ultra0.totp(TOTP_SECRET)
+            ultra0.tap(*ultra0.find_edit())
+            ultra0.type_text(code)
+            time.sleep(1)
+            tap_next()
+            time.sleep(8)
+        # advance through post-login consent screens
+        unknown_rounds = 0
+        for _ in range(30):
+            if account_added():
                 login_done = True
                 break
-            log_screen("phone-approval-timeout")
-            break
-        if on_captcha_page():
-            log_screen("captcha-or-identity-verification")
-            break
-        if on_2step_page():
-            log_screen("two-step-verification-unresolved")
-            break
-        if ultra0.tap_text("\u4ee5\u540e\u518d\u8bf4", "Not now"):
-            time.sleep(3)
-            continue
-        if ultra0.tap_text("\u6211\u540c\u610f", "I agree"):
+            if on_phone_prompt_page():
+                num = extract_prompt_number(screen_text())
+                print(f"PHONE_APPROVAL_WAIT: Google meminta persetujuan di ponsel "
+                      f"(ketuk Yes lalu angka {num}). Menunggu hingga 5 menit...",
+                      flush=True)
+                notify_telegram(
+                    "Verifikasi Google Prompt: buka Gmail di HP, ketuk Yes, "
+                    f"lalu ketuk angka {num}.")
+                if wait_phone_approval(timeout=300):
+                    login_done = True
+                    break
+                log_screen("phone-approval-timeout")
+                break
+            if on_captcha_page():
+                log_screen("captcha-or-identity-verification")
+                break
+            if on_2step_page():
+                log_screen("two-step-verification-unresolved")
+                break
+            if ultra0.tap_text("\u4ee5\u540e\u518d\u8bf4", "Not now"):
+                time.sleep(3)
+                continue
+            if ultra0.tap_text("\u6211\u540c\u610f", "I agree"):
+                time.sleep(5)
+                continue
+            if ultra0.tap_text("\u53d6\u6d88", "Skip", "\u8df3\u8fc7"):
+                time.sleep(2)
+                continue
+            # Unknown screen: do NOT give up at once — the sign-in WebView
+            # often sits on a transient "Checking info..." screen while the
+            # real next screen loads. Only fail after it stays unknown.
+            unknown_rounds += 1
+            if unknown_rounds >= 10:
+                log_screen("post-login-unknown-screen")
+                break
             time.sleep(5)
             continue
-        if ultra0.tap_text("\u53d6\u6d88", "Skip", "\u8df3\u8fc7"):
-            time.sleep(2)
-            continue
-        # Unknown screen: do NOT give up at once — the sign-in WebView
-        # often sits on a transient "Checking info..." screen while the
-        # real next screen loads. Only fail after it stays unknown.
-        unknown_rounds += 1
-        if unknown_rounds >= 10:
-            log_screen("post-login-unknown-screen")
-            break
-        time.sleep(5)
-        continue
-    else:
-        login_done = account_added()
+        else:
+            login_done = account_added()
+    return login_done
+
+# ---- outer retry: a bounce anywhere restarts the whole flow ----
+login_ok = False
+for outer in range(3):
+    if attempt_login():
+        login_ok = True
+        break
+    print(f"LOGIN attempt {outer + 1} failed; retrying from the start...",
+          flush=True)
+    time.sleep(5)
 
 if account_added():
     notify_telegram("Login Google di emulator BERHASIL. Lanjut cek penawaran.")
