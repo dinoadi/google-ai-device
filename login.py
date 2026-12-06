@@ -97,6 +97,8 @@ def on_playstore_signin_page():
     Google sign-in WebView. Its "Sign in" button leads to the email page.
     """
     return "Sign in to find the latest Android apps" in screen_text()
+
+def on_captcha_page():
     t = screen_text()
     return any(k in t for k in (
         "prove you are not a robot", "Verify it's you", "Verify your identity",
