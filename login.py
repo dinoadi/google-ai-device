@@ -12,7 +12,7 @@ kill each other. Nothing here touches checkout: this only logs an account
 in so --list can read offers; checkout still needs the user's explicit
 confirmation and is never executed in CI.
 """
-import os, sys, time
+import os, sys, time, re
 sys.path.insert(0, "toolkit")
 import ultra0
 ultra0.ADB = ultra0.find_adb()
@@ -60,6 +60,15 @@ def on_2step_page():
     t = screen_text()
     return ("2-Step" in t or "Enter verification code" in t
             or "二步验证" in t or "输入验证码" in t)
+
+def on_phone_prompt_page():
+    """Google Prompt 2FA: 'Verify it's you' + notification sent to a phone.
+    Waitable: the account owner taps Yes + the shown number on their phone.
+    """
+    t = screen_text()
+    return "Verify it" in t and (
+        "sent a notification" in t or "Open the Gmail app" in t
+        or "tap Yes on the prompt" in t)
 
 def on_captcha_page():
     t = screen_text()
@@ -153,6 +162,17 @@ if not login_done and not account_added():
     for _ in range(30):
         if account_added():
             login_done = True
+            break
+        if on_phone_prompt_page():
+            m = re.search(r"\b(\d{2})\b", screen_text())
+            num = m.group(1) if m else "?"
+            print(f"PHONE_APPROVAL_WAIT: Google meminta persetujuan di ponsel "
+                  f"(ketuk Yes lalu angka {num}). Menunggu hingga 5 menit...",
+                  flush=True)
+            if wait_for(account_added, timeout=300, interval=5):
+                login_done = True
+                break
+            log_screen("phone-approval-timeout")
             break
         if on_captcha_page():
             log_screen("captcha-or-identity-verification")
