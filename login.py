@@ -70,6 +70,46 @@ def wait_for(cond, timeout=30, interval=2):
         time.sleep(interval)
     return False
 
+def tap_agree_button():
+    """Tap the 'I Agree' button on the Play Terms Welcome screen.
+
+    tap_text() is unreliable here: the agreement prose itself contains
+    "I Agree" ("By clicking 'I Agree,'..."), so a substring tap lands on
+    static text instead of the button. Parse the UI XML directly, find the
+    node whose text is exactly 'I Agree' (fallback 'Agree') with real
+    bounds, tap its center. Logs the candidates so the next log shows
+    what the screen really held.
+    """
+    try:
+        xml = ultra0.ui_xml()
+    except Exception as e:
+        print(f"agree-button: ui capture failed: {e}", flush=True)
+        return False
+    cands = []
+    targets = {}
+    for m in re.finditer(r"<node[^>]*>", xml):
+        s = m.group(0)
+        t = re.search(r'text="([^"]*)"', s)
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+        c = re.search(r'clickable="(true|false)"', s)
+        text = t.group(1) if t else ""
+        if "Agree" in text or "agree" in text:
+            cands.append((text[:40],
+                          b.group(0) if b else "no-bounds",
+                          c.group(1) if c else "no-clickable"))
+        if t and b and text in ("I Agree", "Agree"):
+            x1, y1, x2, y2 = (int(v) for v in b.groups())
+            if x2 > x1 and y2 > y1 and text not in targets:
+                targets[text] = ((x1 + x2) // 2, (y1 + y2) // 2)
+    print(f"agree-button: candidates: {cands}", flush=True)
+    for label in ("I Agree", "Agree"):
+        if label in targets:
+            ultra0.tap(*targets[label])
+            print(f"agree-button: tapped {label!r} at {targets[label]}",
+                  flush=True)
+            return True
+    return False
+
 def wait_phone_approval(timeout=300):
     """Wait for the account after the owner approves the Google Prompt.
 
@@ -83,9 +123,7 @@ def wait_phone_approval(timeout=300):
             return True
         t = screen_text()
         if "I Agree" in t and "Terms of Service" in t:
-            ultra0.tap_text("I Agree", exact=True) \
-                or ultra0.tap_text("\u6211\u540c\u610f", exact=True) \
-                or ultra0.tap_text("I Agree")
+            tap_agree_button()
             time.sleep(3)
             continue
         if ultra0.tap_text("\u4ee5\u540e\u518d\u8bf4", "Not now"):
