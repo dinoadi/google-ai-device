@@ -70,6 +70,33 @@ def wait_for(cond, timeout=30, interval=2):
         time.sleep(interval)
     return False
 
+def wait_phone_approval(timeout=300):
+    """Wait for the account after the owner approves the Google Prompt.
+
+    The flow often lands on the Play Terms "Welcome" screen first, where
+    the account is only added after tapping "I Agree" — so watch for that
+    screen and tap it instead of waiting blindly for the account.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if account_added():
+            return True
+        t = screen_text()
+        if "I Agree" in t and "Terms of Service" in t:
+            ultra0.tap_text("I Agree", exact=True) \
+                or ultra0.tap_text("\u6211\u540c\u610f", exact=True) \
+                or ultra0.tap_text("I Agree")
+            time.sleep(3)
+            continue
+        if ultra0.tap_text("\u4ee5\u540e\u518d\u8bf4", "Not now"):
+            time.sleep(3)
+            continue
+        if ultra0.tap_text("\u53d6\u6d88", "Skip", "\u8df3\u8fc7"):
+            time.sleep(2)
+            continue
+        time.sleep(5)
+    return account_added()
+
 def on_email_page():
     t = screen_text()
     return "Forgot email" in t and "Forgot password" not in t
@@ -222,7 +249,7 @@ if not login_done and not account_added():
             notify_telegram(
                 "Verifikasi Google Prompt: buka Gmail di HP, ketuk Yes, "
                 f"lalu ketuk angka {num}.")
-            if wait_for(account_added, timeout=300, interval=5):
+            if wait_phone_approval(timeout=300):
                 login_done = True
                 break
             log_screen("phone-approval-timeout")
