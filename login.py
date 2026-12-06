@@ -91,7 +91,12 @@ def on_phone_prompt_page():
         "sent a notification" in t or "Open the Gmail app" in t
         or "tap Yes on the prompt" in t)
 
-def on_captcha_page():
+def on_playstore_signin_page():
+    """Play Store sign-in landing: 'Sign in to find the latest Android
+    apps...' — the Add Account flow sometimes lands here instead of the
+    Google sign-in WebView. Its "Sign in" button leads to the email page.
+    """
+    return "Sign in to find the latest Android apps" in screen_text()
     t = screen_text()
     return any(k in t for k in (
         "prove you are not a robot", "Verify it's you", "Verify your identity",
@@ -109,9 +114,9 @@ def clear_and_type(text):
         return False
     ultra0.tap(*pos)
     time.sleep(0.8)
-    ultra0.sh("shell", "input keyevent 123")
+    ultra0.sh("shell", "input keyevent 123")  # move cursor to end
     for _ in range(60):
-        ultra0.sh("shell", "input keyevent 67")
+        ultra0.sh("shell", "input keyevent 67")  # backspace
     ultra0.type_text(text)
     time.sleep(2)
     return True
@@ -125,6 +130,15 @@ ultra0.tap_text("Google", exact=True) or ultra0.tap_text("Google")
 time.sleep(5)
 log_screen("after-open-google-signin")
 
+# The Add Account flow sometimes lands on the Play Store sign-in landing
+# instead of the Google sign-in WebView. Tap its "Sign in" button once
+# here so the email phase starts on the real email page.
+if on_playstore_signin_page():
+    ultra0.tap_text("Sign in", exact=True) or ultra0.tap_text("Sign in")
+    time.sleep(5)
+    log_screen("after-playstore-signin-tap")
+
+# ---- email phase: retry Next until the password page appears ----
 email_done = False
 for attempt in range(3):
     if account_added():
@@ -133,17 +147,27 @@ for attempt in range(3):
     if on_password_page():
         email_done = True
         break
+    if on_playstore_signin_page():
+        ultra0.tap_text("Sign in", exact=True) or ultra0.tap_text("Sign in")
+        time.sleep(5)
+        if wait_for(lambda: on_email_page() or on_password_page()
+                    or account_added(), timeout=20):
+            continue
+        log_screen(f"email-attempt-{attempt + 1}-playstore-signin-stuck")
+        continue
     clear_and_type(EMAIL)
     tap_next()
     time.sleep(3)
     if wait_for(lambda: on_password_page() or account_added(), timeout=20):
         email_done = True
         break
+    # Next may have been swallowed (WebView tap / slow load): focus the
+    # field and press Enter as a fallback, then try Next once more.
     pos = ultra0.find_edit()
     if pos:
         ultra0.tap(*pos)
         time.sleep(1)
-        ultra0.sh("shell", "input keyevent 66")
+        ultra0.sh("shell", "input keyevent 66")  # Enter
         time.sleep(3)
         if wait_for(lambda: on_password_page() or account_added(), timeout=15):
             email_done = True
@@ -154,6 +178,7 @@ if not email_done:
     print("LOGIN_FAILED")
     sys.exit(1)
 
+# ---- password phase: retry until the account is added or 2FA appears ----
 login_done = False
 for attempt in range(3):
     if account_added():
@@ -180,6 +205,7 @@ if not login_done and not account_added():
         time.sleep(1)
         tap_next()
         time.sleep(8)
+    # advance through post-login consent screens
     unknown_rounds = 0
     for _ in range(30):
         if account_added():
@@ -214,6 +240,9 @@ if not login_done and not account_added():
         if ultra0.tap_text("\u53d6\u6d88", "Skip", "\u8df3\u8fc7"):
             time.sleep(2)
             continue
+        # Unknown screen: do NOT give up at once — the sign-in WebView
+        # often sits on a transient "Checking info..." screen while the
+        # real next screen loads. Only fail after it stays unknown.
         unknown_rounds += 1
         if unknown_rounds >= 10:
             log_screen("post-login-unknown-screen")
