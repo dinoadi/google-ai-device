@@ -12,6 +12,7 @@ VENDING = "com.android.vending"
 ADB = None
 SERIAL = None
 FRIDA_PROCESS = None
+NEEDS_SU = False  # True bila root hanya bisa lewat "su" (HP Magisk, bukan emulator)
 
 ADB_CANDIDATES = [
     os.environ.get("ADB_PATH", ""),
@@ -81,6 +82,8 @@ def pick_device():
 
 
 def ensure_root():
+    global NEEDS_SU
+
     def current_id():
         try:
             return sh("shell", "id", timeout=15)
@@ -98,6 +101,8 @@ def ensure_root():
     if "uid=0" not in uid:
         try:
             uid = sh("shell", "su -c id", timeout=15)
+            if "uid=0" in uid:
+                NEEDS_SU = True
         except Exception:
             uid = ""
     if "uid=0" not in uid:
@@ -154,9 +159,11 @@ def ensure_frida_server(port=27042):
             target.write(source.read())
         sh("push", str(raw), remote, timeout=180, check=True)
         sh("shell", "chmod 755 %s" % remote, check=True)
-    command = [ADB] + (["-s", SERIAL] if SERIAL else []) + [
-        "shell", "%s -l 0.0.0.0:%d" % (remote, port),
-    ]
+    if NEEDS_SU:
+        shell_cmd = "su -c '%s -l 0.0.0.0:%d'" % (remote, port)
+    else:
+        shell_cmd = "%s -l 0.0.0.0:%d" % (remote, port)
+    command = [ADB] + (["-s", SERIAL] if SERIAL else []) + ["shell", shell_cmd]
     FRIDA_PROCESS = subprocess.Popen(
         command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
