@@ -295,8 +295,14 @@ def check_root(serial):
     if "uid=0" in (out or ""):
         ok("已 root")
         return True
+    note("尝试 su 提权（Magisk / HP root）...")
+    code, out, _ = sh("-s", serial, "shell", "su -c id", timeout=20)
+    if "uid=0" in (out or ""):
+        ok("已 root（经 su）")
+        return True
     bad("没有 root 权限")
     note("在模拟器设置里打开 root（MuMu：设置 → 其他 → root 权限）")
+    note("HP root (Magisk)：izinkan prompt root untuk shell/adb saat muncul di HP")
     return False
 
 
