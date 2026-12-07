@@ -187,6 +187,15 @@ def on_playstore_signin_page():
     """
     return "Sign in to find the latest Android apps" in screen_text()
 
+def on_signin_with_ease_page():
+    """Google's phone-number account discovery screen ('Sign in with
+    ease | We can search for accounts connected to this phone number
+    ... | SKIP | NEXT') — it has no email field, so typing the email
+    silently fails here. Tapping SKIP reaches the real email page.
+    (First seen in run #17 attempt 3: all 3 email attempts stuck on it.)
+    """
+    return "Sign in with ease" in screen_text()
+
 def on_captcha_page():
     t = screen_text()
     return any(k in t for k in (
@@ -248,6 +257,14 @@ def attempt_login():
                         or account_added(), timeout=20):
                 continue
             log_screen(f"email-attempt-{attempt + 1}-playstore-signin-stuck")
+            continue
+        if on_signin_with_ease_page():
+            ultra0.tap_text("SKIP", exact=True) or ultra0.tap_text("SKIP")
+            time.sleep(5)
+            if wait_for(lambda: on_email_page() or on_password_page()
+                        or account_added(), timeout=20):
+                continue
+            log_screen(f"email-attempt-{attempt + 1}-signin-ease-stuck")
             continue
         clear_and_type(EMAIL)
         tap_next()
