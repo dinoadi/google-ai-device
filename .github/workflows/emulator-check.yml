@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Mode: check, list, or checkout"
+        description: "Mode: check, list, scan, or checkout"
         required: false
         default: "check"
         type: choice
         options:
           - check
           - list
+          - scan
           - checkout
 
 jobs:
@@ -63,4 +64,4 @@ jobs:
             if [ "${{ inputs.mode }}" != "check" ]; then sh setup-playstore.sh; fi
             if [ "${{ inputs.mode }}" != "check" ]; then python3 login.py; fi
             if [ "${{ inputs.mode }}" != "check" ]; then python3 install_one.py; fi
-            if [ "${{ inputs.mode }}" = "list" ]; then sh toolkit/run-linux.sh --list; elif [ "${{ inputs.mode }}" = "checkout" ]; then echo "Checkout requires an interactive session and is not executed in CI."; sh toolkit/run-linux.sh --list; else sh toolkit/run-linux.sh --check; fi
+            if [ "${{ inputs.mode }}" = "list" ]; then sh toolkit/run-linux.sh --list; elif [ "${{ inputs.mode }}" = "checkout" ]; then echo "Checkout requires an interactive session and is not executed in CI."; sh toolkit/run-linux.sh --list; elif [ "${{ inputs.mode }}" = "scan" ]; then python3 pro-trials/pro_trials.py --scan --fix; else sh toolkit/run-linux.sh --check; fi
